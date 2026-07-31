@@ -17,9 +17,11 @@ add_executable(rix_auth_tests
   UserTests.cpp
   SessionTests.cpp
   TokenTests.cpp
+  AuthErrorTests.cpp
   PasswordHasherTests.cpp
   MemoryUserStoreTests.cpp
   MemorySessionStoreTests.cpp
+  DbStoreTests.cpp
   AuthTests.cpp
 )
 

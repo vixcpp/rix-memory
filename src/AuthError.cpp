@@ -56,57 +56,57 @@ namespace rixlib::auth
     switch (code)
     {
     case AuthErrorCode::None:
-      return "None";
+      return "none";
 
     case AuthErrorCode::InvalidInput:
-      return "InvalidInput";
+      return "invalid_input";
     case AuthErrorCode::InvalidState:
       return "invalid_state";
     case AuthErrorCode::InvalidEmail:
-      return "InvalidEmail";
+      return "invalid_email";
     case AuthErrorCode::InvalidPassword:
-      return "InvalidPassword";
+      return "invalid_password";
 
     case AuthErrorCode::UserNotFound:
-      return "UserNotFound";
+      return "user_not_found";
     case AuthErrorCode::UserAlreadyExists:
-      return "UserAlreadyExists";
+      return "user_already_exists";
 
     case AuthErrorCode::InvalidCredentials:
-      return "InvalidCredentials";
+      return "invalid_credentials";
     case AuthErrorCode::EmailVerificationRequired:
-      return "EmailVerificationRequired";
+      return "email_verification_required";
     case AuthErrorCode::UserDisabled:
-      return "UserDisabled";
+      return "user_disabled";
 
     case AuthErrorCode::InvalidSession:
-      return "InvalidSession";
+      return "invalid_session";
     case AuthErrorCode::SessionExpired:
-      return "SessionExpired";
+      return "session_expired";
     case AuthErrorCode::SessionRevoked:
-      return "SessionRevoked";
+      return "session_revoked";
 
     case AuthErrorCode::InvalidToken:
-      return "InvalidToken";
+      return "invalid_token";
     case AuthErrorCode::TokenExpired:
-      return "TokenExpired";
+      return "token_expired";
     case AuthErrorCode::TokenRevoked:
-      return "TokenRevoked";
+      return "token_revoked";
 
     case AuthErrorCode::StoreError:
-      return "StoreError";
+      return "store_error";
     case AuthErrorCode::CryptoError:
-      return "CryptoError";
+      return "crypto_error";
     case AuthErrorCode::ValidationError:
-      return "ValidationError";
+      return "validation_error";
     case AuthErrorCode::ConfigurationError:
-      return "ConfigurationError";
+      return "configuration_error";
 
     case AuthErrorCode::Unknown:
-      return "Unknown";
+      return "unknown";
     }
 
-    return "Unknown";
+    return "unknown";
   }
 
   AuthError make_auth_ok()

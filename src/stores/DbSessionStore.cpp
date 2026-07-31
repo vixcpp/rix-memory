@@ -31,7 +31,7 @@ namespace rixlib::auth
   {
     if (create_schema)
     {
-      (void)ensure_schema();
+      schema_status_ = ensure_schema();
     }
   }
 
@@ -40,6 +40,11 @@ namespace rixlib::auth
     if (!session.valid())
     {
       return AuthStatus::failure(invalid_session_error());
+    }
+
+    if (auto ready = require_ready(); ready.failed())
+    {
+      return ready;
     }
 
     try
@@ -84,6 +89,11 @@ namespace rixlib::auth
     if (!session.valid())
     {
       return AuthStatus::failure(invalid_session_error());
+    }
+
+    if (auto ready = require_ready(); ready.failed())
+    {
+      return ready;
     }
 
     try
@@ -136,6 +146,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return ready;
+      }
+
       auto exists = exists_by_id(id);
 
       if (exists.failed())
@@ -173,6 +188,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return ready;
+      }
+
       auto exists = exists_by_id(id);
 
       if (exists.failed())
@@ -212,6 +232,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return ready;
+      }
+
       database_->exec(
           "UPDATE rix_auth_sessions "
           "SET revoked = 1 "
@@ -241,6 +266,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<std::optional<Session>>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id, user_id, created_at, expires_at, last_seen_at, revoked "
           "FROM rix_auth_sessions "
@@ -278,6 +308,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<std::vector<Session>>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id, user_id, created_at, expires_at, last_seen_at, revoked "
           "FROM rix_auth_sessions "
@@ -315,6 +350,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<bool>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id FROM rix_auth_sessions WHERE id = ? LIMIT 1",
           std::string(id));
@@ -335,6 +375,11 @@ namespace rixlib::auth
   {
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<std::vector<Session>>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id, user_id, created_at, expires_at, last_seen_at, revoked "
           "FROM rix_auth_sessions "
@@ -382,16 +427,29 @@ namespace rixlib::auth
           "CREATE INDEX IF NOT EXISTS idx_rix_auth_sessions_expires_at "
           "ON rix_auth_sessions (expires_at)");
 
-      return AuthStatus::success();
+      schema_status_ = AuthStatus::success();
+      return schema_status_;
     }
     catch (const std::exception &e)
     {
-      return AuthStatus::failure(store_error(e.what()));
+      schema_status_ = AuthStatus::failure(store_error(e.what()));
+      return schema_status_;
     }
     catch (...)
     {
-      return AuthStatus::failure(store_error("Unknown database error."));
+      schema_status_ = AuthStatus::failure(store_error("Unknown database error."));
+      return schema_status_;
     }
+  }
+
+  bool DbSessionStore::ready() const noexcept
+  {
+    return schema_status_.ok();
+  }
+
+  const AuthStatus &DbSessionStore::schema_status() const noexcept
+  {
+    return schema_status_;
   }
 
   Session DbSessionStore::row_to_session(const vix::db::ResultRow &row)
@@ -448,5 +506,15 @@ namespace rixlib::auth
     return make_auth_error(
         AuthErrorCode::InvalidSession,
         "Session already exists.");
+  }
+
+  AuthStatus DbSessionStore::require_ready() const
+  {
+    if (schema_status_.failed())
+    {
+      return AuthStatus::failure(schema_status_.error());
+    }
+
+    return AuthStatus::success();
   }
 } // namespace rixlib::auth

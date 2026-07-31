@@ -171,6 +171,11 @@ const auto &user = result.value();
 
 Registration validates the email, validates the password policy, hashes the password, creates the user, and stores it through the configured `UserStore`.
 
+Email addresses are normalized before validation, lookup, and persistence.
+The built-in policy trims leading/trailing whitespace and lower-cases the full
+address. Provider-specific aliases such as Gmail dots or plus-addressing are
+not interpreted by `rix/auth`.
+
 ## Login
 
 ```cpp
@@ -284,6 +289,13 @@ if (token.failed())
 
 Tokens are short-lived values attached to a user id and issuer.
 
+`Token` is a non-persisted bearer-token value returned by login and
+`issue_token()`. The server-side revocation authority in `rix/auth` is the
+`SessionStore`; token revocation on the `Token` model is only local object
+state unless an application adds its own token persistence layer. For
+server-verifiable logout/revocation, authenticate the stored session id and
+keep token lifetimes short.
+
 ## Error handling
 
 `rix/auth` does not throw for normal authentication failures.
@@ -316,21 +328,23 @@ if (result.failed())
 
 Common error codes include:
 
-- `None`
-- `InvalidInput`
-- `InvalidEmail`
-- `InvalidPassword`
-- `UserNotFound`
-- `UserAlreadyExists`
-- `InvalidCredentials`
-- `InvalidSession`
-- `SessionExpired`
-- `InvalidToken`
-- `TokenExpired`
-- `InvalidState`
-- `StoreError`
-- `CryptoError`
-- `Unknown`
+- `none`
+- `invalid_input`
+- `invalid_email`
+- `invalid_password`
+- `user_not_found`
+- `user_already_exists`
+- `invalid_credentials`
+- `invalid_session`
+- `session_expired`
+- `session_revoked`
+- `invalid_token`
+- `token_expired`
+- `invalid_state`
+- `store_error`
+- `crypto_error`
+- `configuration_error`
+- `unknown`
 
 ## Stores
 
@@ -415,6 +429,40 @@ The stores create the schema automatically when constructed with `create_schema 
 rixlib::auth::DbUserStore users{database, true};
 rixlib::auth::DbSessionStore sessions{database, true};
 ```
+
+Automatic schema creation is explicit and inspectable:
+
+```cpp
+rixlib::auth::DbUserStore users{database};
+
+if (!users.ready())
+{
+  std::cerr << users.schema_status().error().message() << '\n';
+  return 1;
+}
+```
+
+Pass `create_schema = false` when migrations or an application bootstrap step
+owns schema creation:
+
+```cpp
+rixlib::auth::DbUserStore users{database, false};
+rixlib::auth::DbSessionStore sessions{database, false};
+```
+
+The database unique constraints on user id and email are the final authority.
+The stores keep pre-checks for friendly errors, but insertion-time unique
+collisions are still reported as `AuthErrorCode::UserAlreadyExists`.
+
+### Transactions
+
+Vix currently exposes `vix::db::Database::transaction(Fn)` for code that owns
+all database writes in one callback. `Auth::login()` works through abstract
+`UserStore` and `SessionStore` interfaces, which may be backed by different
+systems, so `rix/auth` does not pretend to wrap those calls in a database
+transaction. Instead, login generates all fallible ids/tokens before session
+persistence, so a later token-generation failure cannot leave an orphaned
+session.
 
 ## Password hashing
 

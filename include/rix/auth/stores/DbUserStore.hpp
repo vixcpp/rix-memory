@@ -132,6 +132,27 @@ namespace rixlib::auth
      */
     [[nodiscard]] AuthStatus ensure_schema();
 
+    /**
+     * @brief Return whether automatic schema initialization succeeded.
+     *
+     * When constructed with create_schema = false, the store is considered
+     * ready and no schema work is performed.
+     *
+     * @return true if the store is ready to use.
+     */
+    [[nodiscard]] bool ready() const noexcept;
+
+    /**
+     * @brief Return the schema initialization status.
+     *
+     * Callers that rely on automatic schema creation should inspect this value
+     * after construction. Store operations also fail with the same error until
+     * initialization succeeds.
+     *
+     * @return Schema initialization status.
+     */
+    [[nodiscard]] const AuthStatus &schema_status() const noexcept;
+
   private:
     [[nodiscard]] static User row_to_user(const vix::db::ResultRow &row);
 
@@ -142,7 +163,11 @@ namespace rixlib::auth
     [[nodiscard]] static AuthError user_not_found_error();
     [[nodiscard]] static AuthError user_already_exists_error();
 
+    [[nodiscard]] static bool unique_constraint_error(std::string_view message);
+    [[nodiscard]] AuthStatus require_ready() const;
+
     vix::db::Database *database_ = nullptr;
+    AuthStatus schema_status_;
   };
 } // namespace rixlib::auth
 

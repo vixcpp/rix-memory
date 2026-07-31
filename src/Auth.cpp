@@ -15,6 +15,7 @@
  */
 
 #include <rix/auth/Auth.hpp>
+#include <rix/auth/detail/Email.hpp>
 
 #include <vix/crypto/hex.hpp>
 #include <vix/crypto/random.hpp>
@@ -88,14 +89,27 @@ namespace rixlib::auth
 
   AuthResult<User> Auth::register_user(const RegisterRequest &request)
   {
-    const auto validation = validate_register_request(request);
+    const auto config_validation = validate_config();
+
+    if (config_validation.failed())
+    {
+      return AuthResult<User>::failure(config_validation.error());
+    }
+
+    const std::string email = detail::normalize_email(request.email);
+
+    RegisterRequest normalized_request{
+        email,
+        request.password};
+
+    const auto validation = validate_register_request(normalized_request);
 
     if (validation.failed())
     {
       return AuthResult<User>::failure(validation.error());
     }
 
-    auto exists = users_->exists_by_email(request.email);
+    auto exists = users_->exists_by_email(email);
 
     if (exists.failed())
     {
@@ -128,7 +142,7 @@ namespace rixlib::auth
 
     User user{
         user_id.value(),
-        request.email,
+        email,
         password_hash.value(),
         now};
 
@@ -148,14 +162,27 @@ namespace rixlib::auth
 
   AuthResult<LoginResult> Auth::login(const LoginRequest &request)
   {
-    const auto validation = validate_login_request(request);
+    const auto config_validation = validate_config();
+
+    if (config_validation.failed())
+    {
+      return AuthResult<LoginResult>::failure(config_validation.error());
+    }
+
+    const std::string email = detail::normalize_email(request.email);
+
+    LoginRequest normalized_request{
+        email,
+        request.password};
+
+    const auto validation = validate_login_request(normalized_request);
 
     if (validation.failed())
     {
       return AuthResult<LoginResult>::failure(validation.error());
     }
 
-    auto found = users_->find_by_email(request.email);
+    auto found = users_->find_by_email(email);
 
     if (found.failed())
     {
@@ -192,6 +219,13 @@ namespace rixlib::auth
       return AuthResult<LoginResult>::failure(session_id.error());
     }
 
+    auto token_value = make_token_value();
+
+    if (token_value.failed())
+    {
+      return AuthResult<LoginResult>::failure(token_value.error());
+    }
+
     const auto now = now_seconds();
 
     Session session{
@@ -207,17 +241,15 @@ namespace rixlib::auth
       return AuthResult<LoginResult>::failure(created.error());
     }
 
-    auto token = issue_token(user.id());
-
-    if (token.failed())
-    {
-      return AuthResult<LoginResult>::failure(token.error());
-    }
+    Token token = make_token_for_user(
+        user.id(),
+        now,
+        token_value.value());
 
     LoginResult result{
         std::move(user),
         std::move(session),
-        token.value()};
+        std::move(token)};
 
     return AuthResult<LoginResult>::success(std::move(result));
   }
@@ -274,7 +306,9 @@ namespace rixlib::auth
     if (session.revoked())
     {
       return AuthResult<Session>::failure(
-          invalid_session_error("Session has been revoked."));
+          make_auth_error(
+              AuthErrorCode::SessionRevoked,
+              "Session has been revoked."));
     }
 
     if (session.expired(now))
@@ -330,6 +364,13 @@ namespace rixlib::auth
 
   AuthResult<Token> Auth::issue_token(std::string_view user_id)
   {
+    const auto config_validation = validate_config();
+
+    if (config_validation.failed())
+    {
+      return AuthResult<Token>::failure(config_validation.error());
+    }
+
     if (user_id.empty())
     {
       return AuthResult<Token>::failure(
@@ -435,6 +476,27 @@ namespace rixlib::auth
       return AuthStatus::failure(
           invalid_password_error(
               "Password does not satisfy the configured password policy."));
+    }
+
+    return AuthStatus::success();
+  }
+
+  AuthStatus Auth::validate_config() const
+  {
+    if (config_.min_password_length() == 0 ||
+        config_.max_password_length() == 0 ||
+        config_.min_password_length() > config_.max_password_length() ||
+        config_.session_ttl_seconds() <= 0 ||
+        config_.token_ttl_seconds() <= 0 ||
+        config_.password_hash_iterations() == 0 ||
+        config_.password_salt_size() == 0 ||
+        config_.password_hash_size() == 0 ||
+        config_.issuer().empty())
+    {
+      return AuthStatus::failure(
+          make_auth_error(
+              AuthErrorCode::ConfigurationError,
+              "Authentication configuration is invalid."));
     }
 
     return AuthStatus::success();

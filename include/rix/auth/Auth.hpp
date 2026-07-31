@@ -205,6 +205,8 @@ namespace rixlib::auth
     [[nodiscard]] AuthStatus validate_password_for_register(
         std::string_view password) const;
 
+    [[nodiscard]] AuthStatus validate_config() const;
+
     [[nodiscard]] std::int64_t now_seconds() const noexcept;
 
     [[nodiscard]] AuthResult<std::string> make_user_id() const;

@@ -92,6 +92,35 @@ namespace
     EXPECT_EQ(status.error().code(), AuthErrorCode::UserAlreadyExists);
   }
 
+  TEST(MemoryUserStoreTests, CreateRejectsEquivalentEmails)
+  {
+    MemoryUserStore store;
+
+    ASSERT_TRUE(store.create(make_user("user_1", "User@Example.com")).ok());
+
+    const auto lower = store.create(make_user("user_2", "user@example.com"));
+    const auto spaced = store.create(make_user("user_3", " user@example.com "));
+
+    ASSERT_TRUE(lower.failed());
+    ASSERT_TRUE(spaced.failed());
+    EXPECT_EQ(lower.error().code(), AuthErrorCode::UserAlreadyExists);
+    EXPECT_EQ(spaced.error().code(), AuthErrorCode::UserAlreadyExists);
+    EXPECT_EQ(store.size(), 1);
+  }
+
+  TEST(MemoryUserStoreTests, CreateStoresNormalizedEmail)
+  {
+    MemoryUserStore store;
+
+    ASSERT_TRUE(store.create(make_user("user_1", " User@Example.com ")).ok());
+
+    const auto found = store.find_by_email("USER@example.com");
+
+    ASSERT_TRUE(found.ok());
+    ASSERT_TRUE(found.value().has_value());
+    EXPECT_EQ(found.value()->email(), "user@example.com");
+  }
+
   TEST(MemoryUserStoreTests, FindByIdReturnsStoredUser)
   {
     MemoryUserStore store;

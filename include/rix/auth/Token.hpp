@@ -26,9 +26,14 @@ namespace rixlib::auth
   /**
    * @brief Authentication token model.
    *
-   * Token represents a short-lived or long-lived authentication token.
-   * It stores the raw token value, related user id, issuer, timestamps,
-   * and revocation state.
+   * Token represents a short-lived, non-persisted bearer token issued by
+   * rix/auth. It stores the raw token value, related user id, issuer,
+   * timestamps, and local revocation state.
+   *
+   * rix/auth does not include a TokenStore. Server-verifiable revocation is
+   * handled through SessionStore; token revocation is only observable on the
+   * Token object an application already holds unless the application adds its
+   * own token persistence layer.
    *
    * The token value is sensitive and must never be logged in production.
    */

@@ -139,7 +139,8 @@ namespace rixlib::auth
     [[nodiscard]] bool empty() const;
 
   private:
-    [[nodiscard]] static std::string key(std::string_view value);
+    [[nodiscard]] static std::string id_key(std::string_view value);
+    [[nodiscard]] static std::string email_key(std::string_view value);
 
     mutable std::mutex mutex_;
     std::unordered_map<std::string, User> users_by_id_;

@@ -167,6 +167,52 @@ namespace
     EXPECT_EQ(fixture.users.size(), 1);
   }
 
+  TEST(AuthTests, RegisterUserNormalizesEmailBeforePersisting)
+  {
+    AuthFixture fixture;
+
+    const auto result = fixture.auth.register_user(
+        RegisterRequest{
+            " User@Example.com ",
+            "correct-password"});
+
+    ASSERT_TRUE(result.ok());
+    EXPECT_EQ(result.value().email(), "user@example.com");
+
+    const auto found = fixture.users.find_by_email("USER@example.com");
+
+    ASSERT_TRUE(found.ok());
+    ASSERT_TRUE(found.value().has_value());
+    EXPECT_EQ(found.value()->email(), "user@example.com");
+  }
+
+  TEST(AuthTests, RegisterUserRejectsEquivalentEmails)
+  {
+    AuthFixture fixture;
+
+    ASSERT_TRUE(fixture.auth.register_user(
+                                RegisterRequest{
+                                    "User@Example.com",
+                                    "correct-password"})
+                    .ok());
+
+    const auto lower = fixture.auth.register_user(
+        RegisterRequest{
+            "user@example.com",
+            "another-password"});
+
+    const auto spaced = fixture.auth.register_user(
+        RegisterRequest{
+            " user@example.com ",
+            "another-password"});
+
+    ASSERT_TRUE(lower.failed());
+    ASSERT_TRUE(spaced.failed());
+    EXPECT_EQ(lower.error().code(), AuthErrorCode::UserAlreadyExists);
+    EXPECT_EQ(spaced.error().code(), AuthErrorCode::UserAlreadyExists);
+    EXPECT_EQ(fixture.users.size(), 1);
+  }
+
   TEST(AuthTests, RegisterUserHonorsEmailVerificationConfig)
   {
     MemoryUserStore users;
@@ -223,6 +269,53 @@ namespace
               logged_in.value().token.issued_at());
 
     EXPECT_EQ(fixture.sessions.size(), 1);
+  }
+
+  TEST(AuthTests, LoginAcceptsEquivalentEmail)
+  {
+    AuthFixture fixture;
+
+    ASSERT_TRUE(fixture.auth.register_user(
+                                RegisterRequest{
+                                    "User@Example.com",
+                                    "correct-password"})
+                    .ok());
+
+    const auto logged_in = fixture.auth.login(
+        LoginRequest{
+            " user@example.com ",
+            "correct-password"});
+
+    ASSERT_TRUE(logged_in.ok());
+    EXPECT_EQ(logged_in.value().user.email(), "user@example.com");
+    EXPECT_EQ(fixture.sessions.size(), 1);
+  }
+
+  TEST(AuthTests, LoginDoesNotPersistSessionWhenConfigurationIsInvalid)
+  {
+    MemoryUserStore users;
+    MemorySessionStore sessions;
+
+    AuthConfig config = test_config();
+    Auth auth{users, sessions, config};
+
+    ASSERT_TRUE(auth.register_user(
+                        RegisterRequest{
+                            "ada@example.com",
+                            "correct-password"})
+                    .ok());
+
+    config.set_token_ttl_seconds(0);
+    Auth invalid_auth{users, sessions, config};
+
+    const auto logged_in = invalid_auth.login(
+        LoginRequest{
+            "ada@example.com",
+            "correct-password"});
+
+    ASSERT_TRUE(logged_in.failed());
+    EXPECT_EQ(logged_in.error().code(), AuthErrorCode::ConfigurationError);
+    EXPECT_TRUE(sessions.empty());
   }
 
   TEST(AuthTests, LoginStoresCreatedSession)
@@ -432,33 +525,31 @@ namespace
         logged_in.value().session.id());
 
     ASSERT_TRUE(authenticated.failed());
-    EXPECT_EQ(authenticated.error().code(), AuthErrorCode::InvalidSession);
+    EXPECT_EQ(authenticated.error().code(), AuthErrorCode::SessionRevoked);
   }
 
   TEST(AuthTests, AuthenticateSessionRejectsExpiredSession)
   {
-    MemoryUserStore users;
-    MemorySessionStore sessions;
+    AuthFixture fixture;
 
-    AuthConfig config = test_config();
-    config.set_session_ttl_seconds(-1);
-
-    Auth auth{users, sessions, config};
-
-    ASSERT_TRUE(auth.register_user(
-                        RegisterRequest{
-                            "ada@example.com",
-                            "correct-password"})
+    ASSERT_TRUE(fixture.auth.register_user(
+                                RegisterRequest{
+                                    "ada@example.com",
+                                    "correct-password"})
                     .ok());
 
-    const auto logged_in = auth.login(
+    const auto logged_in = fixture.auth.login(
         LoginRequest{
             "ada@example.com",
             "correct-password"});
 
     ASSERT_TRUE(logged_in.ok());
 
-    const auto authenticated = auth.authenticate_session(
+    auto expired_session = logged_in.value().session;
+    expired_session.set_expires_at(1);
+    ASSERT_TRUE(fixture.sessions.update(expired_session).ok());
+
+    const auto authenticated = fixture.auth.authenticate_session(
         logged_in.value().session.id());
 
     ASSERT_TRUE(authenticated.failed());
@@ -619,6 +710,22 @@ namespace
 
     ASSERT_TRUE(token.failed());
     EXPECT_EQ(token.error().code(), AuthErrorCode::InvalidInput);
+  }
+
+  TEST(AuthTests, IssueTokenRejectsInvalidConfiguration)
+  {
+    MemoryUserStore users;
+    MemorySessionStore sessions;
+
+    AuthConfig config = test_config();
+    config.set_issuer("");
+
+    Auth auth{users, sessions, config};
+
+    const auto token = auth.issue_token("user_1");
+
+    ASSERT_TRUE(token.failed());
+    EXPECT_EQ(token.error().code(), AuthErrorCode::ConfigurationError);
   }
 
   TEST(AuthTests, ConfigReturnsConfiguredValues)

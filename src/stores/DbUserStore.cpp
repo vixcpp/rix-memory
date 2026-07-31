@@ -15,11 +15,14 @@
  */
 
 #include <rix/auth/stores/DbUserStore.hpp>
+#include <rix/auth/detail/Email.hpp>
 
 #include <vix/db/Database.hpp>
 #include <vix/db/core/Result.hpp>
 
 #include <exception>
+#include <algorithm>
+#include <cctype>
 #include <optional>
 #include <string>
 #include <utility>
@@ -31,7 +34,7 @@ namespace rixlib::auth
   {
     if (create_schema)
     {
-      (void)ensure_schema();
+      schema_status_ = ensure_schema();
     }
   }
 
@@ -42,9 +45,22 @@ namespace rixlib::auth
       return AuthStatus::failure(invalid_user_error());
     }
 
+    if (auto ready = require_ready(); ready.failed())
+    {
+      return ready;
+    }
+
+    User stored = user;
+    stored.set_email(detail::normalize_email(user.email()));
+
+    if (stored.email().empty())
+    {
+      return AuthStatus::failure(empty_email_error());
+    }
+
     try
     {
-      auto exists_id = exists_by_id(user.id());
+      auto exists_id = exists_by_id(stored.id());
       if (exists_id.failed())
       {
         return AuthStatus::failure(exists_id.error());
@@ -55,7 +71,7 @@ namespace rixlib::auth
         return AuthStatus::failure(user_already_exists_error());
       }
 
-      auto exists_email = exists_by_email(user.email());
+      auto exists_email = exists_by_email(stored.email());
       if (exists_email.failed())
       {
         return AuthStatus::failure(exists_email.error());
@@ -70,18 +86,23 @@ namespace rixlib::auth
           "INSERT INTO rix_auth_users "
           "(id, email, password_hash, email_verified, active, created_at, updated_at) "
           "VALUES (?, ?, ?, ?, ?, ?, ?)",
-          user.id(),
-          user.email(),
-          user.password_hash(),
-          user.email_verified(),
-          user.active(),
-          user.created_at(),
-          user.updated_at());
+          stored.id(),
+          stored.email(),
+          stored.password_hash(),
+          stored.email_verified(),
+          stored.active(),
+          stored.created_at(),
+          stored.updated_at());
 
       return AuthStatus::success();
     }
     catch (const std::exception &e)
     {
+      if (unique_constraint_error(e.what()))
+      {
+        return AuthStatus::failure(user_already_exists_error());
+      }
+
       return AuthStatus::failure(store_error(e.what()));
     }
     catch (...)
@@ -97,9 +118,22 @@ namespace rixlib::auth
       return AuthStatus::failure(invalid_user_error());
     }
 
+    if (auto ready = require_ready(); ready.failed())
+    {
+      return ready;
+    }
+
+    User stored = user;
+    stored.set_email(detail::normalize_email(user.email()));
+
+    if (stored.email().empty())
+    {
+      return AuthStatus::failure(empty_email_error());
+    }
+
     try
     {
-      auto existing = find_by_id(user.id());
+      auto existing = find_by_id(stored.id());
       if (existing.failed())
       {
         return AuthStatus::failure(existing.error());
@@ -110,13 +144,13 @@ namespace rixlib::auth
         return AuthStatus::failure(user_not_found_error());
       }
 
-      auto owner = find_by_email(user.email());
+      auto owner = find_by_email(stored.email());
       if (owner.failed())
       {
         return AuthStatus::failure(owner.error());
       }
 
-      if (owner.value().has_value() && !owner.value()->has_id(user.id()))
+      if (owner.value().has_value() && !owner.value()->has_id(stored.id()))
       {
         return AuthStatus::failure(user_already_exists_error());
       }
@@ -130,18 +164,23 @@ namespace rixlib::auth
           "created_at = ?, "
           "updated_at = ? "
           "WHERE id = ?",
-          user.email(),
-          user.password_hash(),
-          user.email_verified(),
-          user.active(),
-          user.created_at(),
-          user.updated_at(),
-          user.id());
+          stored.email(),
+          stored.password_hash(),
+          stored.email_verified(),
+          stored.active(),
+          stored.created_at(),
+          stored.updated_at(),
+          stored.id());
 
       return AuthStatus::success();
     }
     catch (const std::exception &e)
     {
+      if (unique_constraint_error(e.what()))
+      {
+        return AuthStatus::failure(user_already_exists_error());
+      }
+
       return AuthStatus::failure(store_error(e.what()));
     }
     catch (...)
@@ -159,6 +198,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return ready;
+      }
+
       auto existing = exists_by_id(id);
       if (existing.failed())
       {
@@ -196,6 +240,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<std::optional<User>>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id, email, password_hash, email_verified, active, created_at, updated_at "
           "FROM rix_auth_users "
@@ -230,14 +279,26 @@ namespace rixlib::auth
       return AuthResult<std::optional<User>>::failure(empty_email_error());
     }
 
+    const std::string normalized_email = detail::normalize_email(email);
+
+    if (normalized_email.empty())
+    {
+      return AuthResult<std::optional<User>>::failure(empty_email_error());
+    }
+
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<std::optional<User>>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id, email, password_hash, email_verified, active, created_at, updated_at "
           "FROM rix_auth_users "
           "WHERE email = ? "
           "LIMIT 1",
-          std::string(email));
+          normalized_email);
 
       if (!result->next())
       {
@@ -268,6 +329,11 @@ namespace rixlib::auth
 
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<bool>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id FROM rix_auth_users WHERE id = ? LIMIT 1",
           std::string(id));
@@ -292,11 +358,23 @@ namespace rixlib::auth
       return AuthResult<bool>::failure(empty_email_error());
     }
 
+    const std::string normalized_email = detail::normalize_email(email);
+
+    if (normalized_email.empty())
+    {
+      return AuthResult<bool>::failure(empty_email_error());
+    }
+
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<bool>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id FROM rix_auth_users WHERE email = ? LIMIT 1",
-          std::string(email));
+          normalized_email);
 
       return AuthResult<bool>::success(result->next());
     }
@@ -314,6 +392,11 @@ namespace rixlib::auth
   {
     try
     {
+      if (auto ready = require_ready(); ready.failed())
+      {
+        return AuthResult<std::vector<User>>::failure(ready.error());
+      }
+
       auto result = database_->query(
           "SELECT id, email, password_hash, email_verified, active, created_at, updated_at "
           "FROM rix_auth_users "
@@ -354,16 +437,29 @@ namespace rixlib::auth
           "updated_at BIGINT NOT NULL"
           ")");
 
-      return AuthStatus::success();
+      schema_status_ = AuthStatus::success();
+      return schema_status_;
     }
     catch (const std::exception &e)
     {
-      return AuthStatus::failure(store_error(e.what()));
+      schema_status_ = AuthStatus::failure(store_error(e.what()));
+      return schema_status_;
     }
     catch (...)
     {
-      return AuthStatus::failure(store_error("Unknown database error."));
+      schema_status_ = AuthStatus::failure(store_error("Unknown database error."));
+      return schema_status_;
     }
+  }
+
+  bool DbUserStore::ready() const noexcept
+  {
+    return schema_status_.ok();
+  }
+
+  const AuthStatus &DbUserStore::schema_status() const noexcept
+  {
+    return schema_status_;
   }
 
   User DbUserStore::row_to_user(const vix::db::ResultRow &row)
@@ -421,5 +517,33 @@ namespace rixlib::auth
     return make_auth_error(
         AuthErrorCode::UserAlreadyExists,
         "User already exists.");
+  }
+
+  bool DbUserStore::unique_constraint_error(std::string_view message)
+  {
+    std::string lower(message);
+
+    std::transform(
+        lower.begin(),
+        lower.end(),
+        lower.begin(),
+        [](unsigned char ch)
+        {
+          return static_cast<char>(std::tolower(ch));
+        });
+
+    return lower.find("unique constraint failed") != std::string::npos ||
+           lower.find("duplicate key") != std::string::npos ||
+           lower.find("duplicate entry") != std::string::npos;
+  }
+
+  AuthStatus DbUserStore::require_ready() const
+  {
+    if (schema_status_.failed())
+    {
+      return AuthStatus::failure(schema_status_.error());
+    }
+
+    return AuthStatus::success();
   }
 } // namespace rixlib::auth
